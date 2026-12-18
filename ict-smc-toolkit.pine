@@ -1,0 +1,1245 @@
+//@version=6
+// ============================================================
+//  ICT Concepts — Smart Money Toolkit
+//  Market Structure (BOS/CHoCH) • Order Blocks • Fair Value Gaps
+//  Liquidity (EQH/EQL) • Killzones • Premium / Discount
+//  Built for TradingView Pine Editor
+// ============================================================
+indicator("ICT Concepts — Smart Money Toolkit", shorttitle="ICT SMC", overlay=true,
+     max_boxes_count=500, max_lines_count=500, max_labels_count=500)
+
+// ─────────────────── INPUTS ───────────────────
+grpMS  = "Market Structure"
+grpOB  = "Order Blocks"
+grpFVG = "Fair Value Gaps"
+grpLQ  = "Liquidity"
+grpKZ  = "Killzones"
+grpPD  = "Premium / Discount"
+
+swingLen   = input.int(10, "Swing Length", minval=2, group=grpMS)
+showMS     = input.bool(true, "Show BOS / CHoCH", group=grpMS)
+
+showOB     = input.bool(true, "Show Order Blocks", group=grpOB)
+obMitigate = input.bool(true, "Remove OB on Mitigation", group=grpOB)
+obExtend   = input.int(25, "OB Extend Right (bars)", minval=1, group=grpOB)
+
+showFVG    = input.bool(true, "Show Fair Value Gaps", group=grpFVG)
+fvgExtend  = input.int(25, "FVG Extend Right (bars)", minval=1, group=grpFVG)
+fvgFill    = input.bool(true, "Remove FVG on Fill", group=grpFVG)
+
+grpZD      = "Zone Display (Current Timeframe)"
+maxOBs     = input.int(4, "Max OBs per side (oldest auto-deleted)", minval=1, group=grpZD)
+maxFVGs    = input.int(6, "Max FVGs per side (oldest auto-deleted)", minval=1, group=grpZD)
+zoneToday  = input.bool(false, "Only Today's Zones (NY day reset)", group=grpZD)
+
+showLiq    = input.bool(true, "Show Equal Highs / Lows", group=grpLQ)
+liqTolT    = input.float(3.0, "EQH/EQL Tolerance (ticks)", minval=0.5, group=grpLQ)
+
+showKZ     = input.bool(true, "Shade Killzones", group=grpKZ)
+kzAsian    = input.bool(true, "Asian Killzone (20:00–00:00 ET)", group=grpKZ)
+kzLondon   = input.bool(true, "London Killzone (02:00–05:00 ET)", group=grpKZ)
+kzNY       = input.bool(true, "New York Killzone (08:30–11:00 ET)", group=grpKZ)
+
+showPD     = input.bool(true, "Show Premium / Discount + Equilibrium", group=grpPD)
+drLen      = input.int(60, "Dealing Range Length", minval=10, group=grpPD)
+
+// ─────────────────── ICT SETUPS (2026-10-26 add) ───────────────────
+grpICT     = "ICT Setups"
+showIFVG   = input.bool(true, "Inversion FVG (IFVG)", group=grpICT)
+showBreaker = input.bool(true, "Breaker Blocks", group=grpICT)
+showSB     = input.bool(true, "Silver Bullet Windows (03-04, 10-11, 14-15 ET)", group=grpICT)
+showOTE    = input.bool(true, "Optimal Trade Entry (OTE 62–79%)", group=grpICT)
+showJudas  = input.bool(true, "Judas Swing (Midnight Range Fakeout)", group=grpICT)
+showSMT    = input.bool(true, "SMT Divergence", group=grpICT)
+smtSymbol  = input.symbol("OANDA:XAGUSD", "SMT Compare Symbol", group=grpICT)
+showPDHL   = input.bool(true, "Previous Day High / Low (PDH/PDL)", group=grpICT)
+showCRT    = input.bool(true, "CRT — PDH/PDL Sweep + Close Back Inside", group=grpICT)
+
+// ─────────────────── PRO FEATURES (2026-10-27 add) ───────────────────
+grpPRO     = "Pro Features"
+showRR     = input.bool(true, "SL / TP + RR Lines on Signals", group=grpPRO)
+rrMult     = input.float(2.0, "Target = Risk x ", minval=0.5, step=0.5, group=grpPRO)
+showStats  = input.bool(true, "Backtest Hisaab (chart par W/L + R table)", group=grpPRO)
+showHTF    = input.bool(true, "HTF Bias in Dashboard (Daily + H4)", group=grpPRO)
+showSweepLbl = input.bool(false, "Liquidity Sweep Labels", group=grpPRO)
+showAsia   = input.bool(true, "Asian Range Box", group=grpPRO)
+showPWL    = input.bool(true, "Previous Week High / Low (PWH/PWL)", group=grpPRO)
+showInt    = input.bool(false, "Internal Structure (chhote BOS/CHoCH)", group=grpPRO)
+intLen     = input.int(3, "Internal Swing Length", minval=2, group=grpPRO)
+showDisp   = input.bool(false, "Displacement Candles", group=grpPRO)
+dispMult   = input.float(2.0, "Displacement Body Multiplier", minval=1.0, step=0.25, group=grpPRO)
+showVol    = input.bool(true, "Volatility / News Spike Filter", group=grpPRO)
+volBlock   = input.bool(false, "Block Signals on Spike (OFF = sirf ⚠ nishan)", group=grpPRO)
+spikeMult  = input.float(1.8, "Spike = ATR x ", minval=1.2, step=0.1, group=grpPRO)
+showGrade  = input.bool(true, "Signal Grade (Score) on A+ Labels", group=grpPRO)
+useChopFilter = input.bool(true, "Chop / Range Filter (sideways mein signal band)", group=grpPRO)
+chopLen    = input.int(20, "Chop Check Candles", minval=5, group=grpPRO)
+chopMult   = input.float(2.5, "Chop Range < ATR x ", minval=1.0, step=0.25, group=grpPRO)
+useLastBreak = input.bool(true, "Sirf Taaza Break ki Disha mein Signal", group=grpPRO)
+useExtFilter = input.bool(true, "Der Wala Signal Rok (Extension Guard)", group=grpPRO)
+extMult    = input.float(3.0, "Extension = ATR x ", minval=1.5, step=0.25, group=grpPRO)
+showCVD    = input.bool(true, "CVD Delta (Approx) — andazan pushti", group=grpPRO)
+
+// ─────────────────── MARKET STRUCTURE ───────────────────
+var float lastSwingHigh = na
+var float lastSwingLow  = na
+var int   trend         = 0          // 1 = bullish, -1 = bearish
+
+ph = ta.pivothigh(high, swingLen, swingLen)
+pl = ta.pivotlow(low, swingLen, swingLen)
+
+if not na(ph)
+    lastSwingHigh := ph
+if not na(pl)
+    lastSwingLow := pl
+
+bullBreak = not na(lastSwingHigh) and close > lastSwingHigh and close[1] <= lastSwingHigh
+bearBreak = not na(lastSwingLow)  and close < lastSwingLow  and close[1] >= lastSwingLow
+
+if bullBreak or bearBreak
+    isCHoCH = (bullBreak and trend == -1) or (bearBreak and trend == 1)
+    lblTxt  = (bullBreak ? "BOS" : "BOS") 
+    if isCHoCH
+        lblTxt := "CHoCH"
+    if showMS
+        label.new(bar_index, bullBreak ? low : high, lblTxt,
+             style=bullBreak ? label.style_label_up : label.style_label_down,
+             color=bullBreak ? color.new(color.teal, 10) : color.new(color.red, 10),
+             textcolor=color.white, size=size.small)
+        line.new(bar_index - 1, bullBreak ? lastSwingHigh : lastSwingLow,
+             bar_index, bullBreak ? lastSwingHigh : lastSwingLow,
+             color=bullBreak ? color.new(color.teal, 20) : color.new(color.red, 20),
+             style=line.style_dashed, width=1)
+    trend := bullBreak ? 1 : -1
+
+// ─────────────────── INTERNAL STRUCTURE ───────────────────
+// Chhote swings (chhota length) — jaldi wale internal breaks, bade structure se alag rang
+var float iLastSH = na
+var float iLastSL = na
+var int   iTrend  = 0
+
+iph = ta.pivothigh(high, intLen, intLen)
+ipl = ta.pivotlow(low, intLen, intLen)
+
+if not na(iph)
+    iLastSH := iph
+if not na(ipl)
+    iLastSL := ipl
+
+iBullBreak = not na(iLastSH) and close > iLastSH and close[1] <= iLastSH
+iBearBreak = not na(iLastSL) and close < iLastSL and close[1] >= iLastSL
+
+if iBullBreak or iBearBreak
+    iCHoCH = (iBullBreak and iTrend == -1) or (iBearBreak and iTrend == 1)
+    if showInt
+        label.new(bar_index, iBullBreak ? low : high, iCHoCH ? "iCHoCH" : "iBOS",
+             style=iBullBreak ? label.style_label_up : label.style_label_down,
+             color=iBullBreak ? color.new(color.aqua, 30) : color.new(color.fuchsia, 30),
+             textcolor=color.white, size=size.tiny)
+    iTrend := iBullBreak ? 1 : -1
+
+// ─────────────────── ORDER BLOCKS ───────────────────
+// Last opposite candle before the displacement leg
+findOB(bool wantBullish) =>
+    int idx = na
+    for i = 1 to 12
+        if wantBullish and close[i] < open[i]
+            idx := i
+            break
+        if not wantBullish and close[i] > open[i]
+            idx := i
+            break
+    idx
+
+var box[] bullOBs = array.new_box()
+var box[] bearOBs = array.new_box()
+
+if bullBreak and showOB
+    int bi = findOB(true)
+    if not na(bi)
+        b = box.new(bar_index[bi], high[bi], bar_index + obExtend, low[bi],
+             border_color=color.new(color.teal, 0), bgcolor=color.new(color.teal, 85))
+        array.push(bullOBs, b)
+        if array.size(bullOBs) > maxOBs
+            box.delete(array.shift(bullOBs))
+
+if bearBreak and showOB
+    int bi = findOB(false)
+    if not na(bi)
+        b = box.new(bar_index[bi], high[bi], bar_index + obExtend, low[bi],
+             border_color=color.new(color.red, 0), bgcolor=color.new(color.red, 85))
+        array.push(bearOBs, b)
+        if array.size(bearOBs) > maxOBs
+            box.delete(array.shift(bearOBs))
+
+var box[] bullBrk = array.new_box()   // Bullish Breakers (failed bearish OBs)
+var box[] bearBrk = array.new_box()   // Bearish Breakers (failed bullish OBs)
+
+// Extend + mitigate bullish OBs — candle CLOSE zone ke paar jaye to OB Breaker ban jata hai
+if array.size(bullOBs) > 0
+    for i = array.size(bullOBs) - 1 to 0
+        b = array.get(bullOBs, i)
+        box.set_right(b, bar_index + obExtend)
+        if close < box.get_bottom(b)
+            if showBreaker
+                nb = box.new(box.get_left(b), box.get_top(b), bar_index + obExtend, box.get_bottom(b),
+                     border_color=color.new(color.orange, 0), bgcolor=color.new(color.orange, 88))
+                array.push(bearBrk, nb)
+                if array.size(bearBrk) > maxOBs
+                    box.delete(array.shift(bearBrk))
+            box.delete(b)
+            array.remove(bullOBs, i)
+        else if obMitigate and low <= box.get_bottom(b)
+            box.delete(b)
+            array.remove(bullOBs, i)
+
+// Extend + mitigate bearish OBs — candle CLOSE zone ke paar jaye to OB Breaker ban jata hai
+if array.size(bearOBs) > 0
+    for i = array.size(bearOBs) - 1 to 0
+        b = array.get(bearOBs, i)
+        box.set_right(b, bar_index + obExtend)
+        if close > box.get_top(b)
+            if showBreaker
+                nb = box.new(box.get_left(b), box.get_top(b), bar_index + obExtend, box.get_bottom(b),
+                     border_color=color.new(color.orange, 0), bgcolor=color.new(color.orange, 88))
+                array.push(bullBrk, nb)
+                if array.size(bullBrk) > maxOBs
+                    box.delete(array.shift(bullBrk))
+            box.delete(b)
+            array.remove(bearOBs, i)
+        else if obMitigate and high >= box.get_top(b)
+            box.delete(b)
+            array.remove(bearOBs, i)
+
+// Breakers ko extend karo; price wapas close-through kar de to hata do
+if array.size(bullBrk) > 0
+    for i = array.size(bullBrk) - 1 to 0
+        b = array.get(bullBrk, i)
+        box.set_right(b, bar_index + obExtend)
+        if close < box.get_bottom(b)
+            box.delete(b)
+            array.remove(bullBrk, i)
+
+if array.size(bearBrk) > 0
+    for i = array.size(bearBrk) - 1 to 0
+        b = array.get(bearBrk, i)
+        box.set_right(b, bar_index + obExtend)
+        if close > box.get_top(b)
+            box.delete(b)
+            array.remove(bearBrk, i)
+
+// ─────────────────── FAIR VALUE GAPS ───────────────────
+var box[] bullFVGS = array.new_box()
+var box[] bearFVGS = array.new_box()
+
+bullFVG = low > high[2] and close[1] > open[1]
+bearFVG = high < low[2] and close[1] < open[1]
+
+if bullFVG and showFVG
+    b = box.new(bar_index[2], low, bar_index + fvgExtend, high[2],
+         border_color=color.new(color.teal, 0), bgcolor=color.new(color.teal, 90))
+    array.push(bullFVGS, b)
+    if array.size(bullFVGS) > maxFVGs
+        box.delete(array.shift(bullFVGS))
+
+if bearFVG and showFVG
+    b = box.new(bar_index[2], low[2], bar_index + fvgExtend, high,
+         border_color=color.new(color.red, 0), bgcolor=color.new(color.red, 90))
+    array.push(bearFVGS, b)
+    if array.size(bearFVGS) > maxFVGs
+        box.delete(array.shift(bearFVGS))
+
+var box[] bullIFVG = array.new_box()  // Bullish Inversion FVGs (failed bearish FVGs)
+var box[] bearIFVG = array.new_box()  // Bearish Inversion FVGs (failed bullish FVGs)
+
+// FVG close-through ho to delete ki jagah Inversion FVG ban jata hai (agar ON hai)
+if array.size(bullFVGS) > 0
+    for i = array.size(bullFVGS) - 1 to 0
+        b = array.get(bullFVGS, i)
+        box.set_right(b, bar_index + fvgExtend)
+        if fvgFill and close < box.get_bottom(b)
+            if showIFVG
+                nb = box.new(box.get_left(b), box.get_top(b), bar_index + fvgExtend, box.get_bottom(b),
+                     border_color=color.new(color.purple, 0), bgcolor=color.new(color.purple, 85))
+                array.push(bearIFVG, nb)
+                if array.size(bearIFVG) > maxFVGs
+                    box.delete(array.shift(bearIFVG))
+            box.delete(b)
+            array.remove(bullFVGS, i)
+
+if array.size(bearFVGS) > 0
+    for i = array.size(bearFVGS) - 1 to 0
+        b = array.get(bearFVGS, i)
+        box.set_right(b, bar_index + fvgExtend)
+        if fvgFill and close > box.get_top(b)
+            if showIFVG
+                nb = box.new(box.get_left(b), box.get_top(b), bar_index + fvgExtend, box.get_bottom(b),
+                     border_color=color.new(color.purple, 0), bgcolor=color.new(color.purple, 85))
+                array.push(bullIFVG, nb)
+                if array.size(bullIFVG) > maxFVGs
+                    box.delete(array.shift(bullIFVG))
+            box.delete(b)
+            array.remove(bearFVGS, i)
+
+// IFVGs ko extend karo; price wapas close-through kar de to hata do
+if array.size(bullIFVG) > 0
+    for i = array.size(bullIFVG) - 1 to 0
+        b = array.get(bullIFVG, i)
+        box.set_right(b, bar_index + fvgExtend)
+        if close < box.get_bottom(b)
+            box.delete(b)
+            array.remove(bullIFVG, i)
+
+if array.size(bearIFVG) > 0
+    for i = array.size(bearIFVG) - 1 to 0
+        b = array.get(bearIFVG, i)
+        box.set_right(b, bar_index + fvgExtend)
+        if close > box.get_top(b)
+            box.delete(b)
+            array.remove(bearIFVG, i)
+
+// ─────────────────── DISPLACEMENT CANDLES ───────────────────
+// Aam candle se kayi guna badi body = institutional displacement
+bodySz  = math.abs(close - open)
+avgBody = ta.sma(bodySz, 20)
+isDispUp = showDisp and close > open and bodySz > avgBody * dispMult
+isDispDn = showDisp and close < open and bodySz > avgBody * dispMult
+
+if isDispUp
+    label.new(bar_index, low, "DISP",
+         style=label.style_label_up, color=color.new(color.lime, 20),
+         textcolor=color.black, size=size.tiny)
+if isDispDn
+    label.new(bar_index, high, "DISP",
+         style=label.style_label_down, color=color.new(color.maroon, 10),
+         textcolor=color.white, size=size.tiny)
+
+// Zone Display: optional NY-day reset — only today's zones stay
+zoneDayChange = ta.change(dayofweek(time, "America/New_York")) != 0
+if zoneToday and zoneDayChange
+    if array.size(bullOBs) > 0
+        for b in bullOBs
+            box.delete(b)
+        array.clear(bullOBs)
+    if array.size(bearOBs) > 0
+        for b in bearOBs
+            box.delete(b)
+        array.clear(bearOBs)
+    if array.size(bullFVGS) > 0
+        for b in bullFVGS
+            box.delete(b)
+        array.clear(bullFVGS)
+    if array.size(bearFVGS) > 0
+        for b in bearFVGS
+            box.delete(b)
+        array.clear(bearFVGS)
+
+// ─────────────────── LIQUIDITY (EQH / EQL) ───────────────────
+tol = liqTolT * syminfo.mintick
+
+var float prevPH = na
+var float prevPL = na
+
+if not na(ph) and showLiq
+    if not na(prevPH) and math.abs(ph - prevPH) <= tol
+        label.new(bar_index - swingLen, ph, "EQH",
+             style=label.style_label_down, color=color.new(color.orange, 10),
+             textcolor=color.white, size=size.tiny)
+        line.new(bar_index - swingLen, ph, bar_index, ph,
+             color=color.new(color.orange, 40), style=line.style_dotted)
+    prevPH := ph
+
+if not na(pl) and showLiq
+    if not na(prevPL) and math.abs(pl - prevPL) <= tol
+        label.new(bar_index - swingLen, pl, "EQL",
+             style=label.style_label_up, color=color.new(color.purple, 10),
+             textcolor=color.white, size=size.tiny)
+        line.new(bar_index - swingLen, pl, bar_index, pl,
+             color=color.new(color.purple, 40), style=line.style_dotted)
+    prevPL := pl
+
+// ─────────────────── SMT DIVERGENCE ───────────────────
+// Chart symbol naya high/low banaye par compare symbol na banaye = SMT divergence
+secHigh = request.security(smtSymbol, timeframe.period, high)
+secLow  = request.security(smtSymbol, timeframe.period, low)
+sph = ta.pivothigh(secHigh, swingLen, swingLen)
+spl = ta.pivotlow(secLow, swingLen, swingLen)
+
+var float prevSPH = na
+var float prevSPL = na
+var float prevPHv = na
+var float prevPLv = na
+var int lastBullSMTBar = na
+var int lastBearSMTBar = na
+
+bearSMT = false
+bullSMT = false
+if showSMT and not na(ph) and not na(sph)
+    if not na(prevPHv) and not na(prevSPH)
+        bearSMT := ph > prevPHv and sph < prevSPH
+    prevPHv := ph
+    prevSPH := sph
+if showSMT and not na(pl) and not na(spl)
+    if not na(prevPLv) and not na(prevSPL)
+        bullSMT := pl < prevPLv and spl > prevSPL
+    prevPLv := pl
+    prevSPL := spl
+
+if bearSMT
+    label.new(bar_index - swingLen, ph, "SMT",
+         style=label.style_label_down, color=color.new(color.fuchsia, 10),
+         textcolor=color.white, size=size.tiny)
+    lastBearSMTBar := bar_index
+if bullSMT
+    label.new(bar_index - swingLen, pl, "SMT",
+         style=label.style_label_up, color=color.new(color.fuchsia, 10),
+         textcolor=color.white, size=size.tiny)
+    lastBullSMTBar := bar_index
+
+// ─────────────────── CVD DELTA (APPROX) ───────────────────
+// DHYAAN: ye ASLI order-flow delta NAHI hai. Pine ko bid/ask tick data
+// milta hi nahi, aur OANDA par volume bhi sirf tick-count hai. Ye andazan
+// hai: har candle ke andar ki chhoti (1m) candles — upar band = +volume,
+// neeche band = −volume. Sirf divergence (pushti) ke liye istemal karo.
+intraC = request.security_lower_tf(syminfo.tickerid, "1", close)
+intraO = request.security_lower_tf(syminfo.tickerid, "1", open)
+intraV = request.security_lower_tf(syminfo.tickerid, "1", volume)
+
+barDelta = 0.0
+int nIntra = math.min(array.size(intraC), math.min(array.size(intraO), array.size(intraV)))
+if nIntra > 0
+    for i = 0 to nIntra - 1
+        float ic = array.get(intraC, i)
+        float io = array.get(intraO, i)
+        float iv = nz(array.get(intraV, i))
+        if ic > io
+            barDelta += iv
+        else if ic < io
+            barDelta -= iv
+
+var float cvd = 0.0
+cvd += barDelta
+
+var float prevCvdPH = na
+var float prevCvdPL = na
+
+bearCvdDiv = false
+bullCvdDiv = false
+if showCVD and not na(ph)
+    float cvdAtPh = cvd[swingLen]
+    if not na(prevPHv) and not na(prevCvdPH)
+        bearCvdDiv := ph > prevPHv and cvdAtPh < prevCvdPH
+    prevCvdPH := cvdAtPh
+if showCVD and not na(pl)
+    float cvdAtPl = cvd[swingLen]
+    if not na(prevPLv) and not na(prevCvdPL)
+        bullCvdDiv := pl < prevPLv and cvdAtPl > prevCvdPL
+    prevCvdPL := cvdAtPl
+
+if bearCvdDiv
+    label.new(bar_index - swingLen, ph, "CVD",
+         style=label.style_label_down, color=color.new(color.navy, 10),
+         textcolor=color.white, size=size.tiny)
+if bullCvdDiv
+    label.new(bar_index - swingLen, pl, "CVD",
+         style=label.style_label_up, color=color.new(color.navy, 10),
+         textcolor=color.white, size=size.tiny)
+
+// ─────────────────── KILLZONES ───────────────────
+inKZ(string sess) =>
+    not na(time(timeframe.period, sess, "America/New_York"))
+
+kzA = kzAsian  and inKZ("2000-2400")
+kzL = kzLondon and inKZ("0200-0500")
+kzN = kzNY     and inKZ("0830-1100")
+
+bgcolor(showKZ and kzA ? color.new(color.purple, 92) : na, title="Asian KZ")
+bgcolor(showKZ and kzL ? color.new(color.blue, 92)   : na, title="London KZ")
+bgcolor(showKZ and kzN ? color.new(color.orange, 92) : na, title="New York KZ")
+
+// ─────────────────── SILVER BULLET WINDOWS ───────────────────
+sb1 = showSB and inKZ("0300-0400")
+sb2 = showSB and inKZ("1000-1100")
+sb3 = showSB and inKZ("1400-1500")
+bgcolor(sb1 or sb2 or sb3 ? color.new(color.yellow, 94) : na, title="Silver Bullet")
+
+// ─────────────────── MIDNIGHT OPENING ───────────────────
+grpMO      = "Midnight Opening"
+showMO     = input.bool(true, "Show Midnight Open (00:00 ET)", group=grpMO)
+moCol      = input.color(color.new(color.yellow, 0), "Line Color", group=grpMO)
+moShowLbl  = input.bool(true, "Show Label", group=grpMO)
+
+// New York calendar day change — dayofweek() in NY time is the bulletproof pattern
+// (time("D", session, tz) silently never fired, leaving stale values for days)
+isNewDayET = ta.change(dayofweek(time, "America/New_York")) != 0
+
+// Bar duration in ms — for xloc.bar_time drawings (no bar-index distance limit)
+barDurMs = timeframe.in_seconds() * 1000
+
+var float midnightOpen = na
+var line  moLine = na
+var label moLbl  = na
+
+// True NY midnight bar (00:00). On days with no midnight trading (e.g. Sunday),
+// the previous midnight open stays visible instead of using a wrong price.
+isMidnightBar = hour(time, "America/New_York") == 0 and minute(time, "America/New_York") == 0
+
+if isMidnightBar
+    midnightOpen := open
+    if not na(moLine)
+        line.delete(moLine)
+    if not na(moLbl)
+        label.delete(moLbl)
+    if showMO
+        moLine := line.new(time, midnightOpen, time + barDurMs, midnightOpen,
+             xloc=xloc.bar_time, color=moCol, style=line.style_solid, width=2)
+        if moShowLbl
+            moLbl := label.new(time, midnightOpen, "Midnight Open",
+                 xloc=xloc.bar_time, style=label.style_label_left, color=color.new(color.black, 100),
+                 textcolor=moCol, size=size.small)
+
+if showMO and not na(moLine)
+    line.set_x2(moLine, time + 5 * barDurMs)
+if showMO and moShowLbl and not na(moLbl)
+    label.set_x(moLbl, time + 5 * barDurMs)
+
+moCrossUp = showMO and not na(midnightOpen) and ta.crossover(close, midnightOpen)
+moCrossDn = showMO and not na(midnightOpen) and ta.crossunder(close, midnightOpen)
+
+// ─────────────────── MIDNIGHT OPENING RANGE (00:00–00:30 ET) ───────────────────
+grpMOR     = "Midnight Opening Range"
+showMOR    = input.bool(true, "Show 00:00–00:30 Opening Range", group=grpMOR)
+morBoxCol  = input.color(color.new(color.teal, 88), "Range Box Color", group=grpMOR)
+morLineCol = input.color(color.new(color.yellow, 0), "Range Line Color", group=grpMOR)
+morExtend  = input.int(50, "Extend Right (bars)", minval=1, group=grpMOR)
+histDays   = input.int(5, "Range Box: Last N Midnights", minval=1, maxval=20, group=grpMOR)
+
+// Only build within lookback (protects against drawing-object limits)
+inHistRange = time >= timenow - histDays * 86400000
+
+inMOR = not na(time(timeframe.period, "0000-0030", "America/New_York"))
+
+var float morHigh = na
+var float morLow  = na
+var int   morStartTime = na  // xloc.bar_time anchor — no bar-index distance limit
+var box[]  morBoxes = array.new_box()
+var line[] morTops  = array.new_line()
+var line[] morBots  = array.new_line()
+
+if isNewDayET
+    morHigh := na
+    morLow  := na
+    morStartTime := na
+    // NOTE: previous range box is intentionally NOT deleted here — it stays
+    // visible until the new 00:00–00:30 range completes (covers Sundays/holidays
+    // when no 00:00 bars exist)
+
+if inMOR
+    morHigh := na(morHigh) ? high : math.max(morHigh, high)
+    morLow  := na(morLow) ? low : math.min(morLow, low)
+    if na(morStartTime)
+        morStartTime := time
+
+morEnded = not inMOR and inMOR[1]
+
+if morEnded and showMOR and not na(morHigh) and inHistRange
+    int x1t = na(morStartTime) ? time[1] : morStartTime
+    int x2t = time + morExtend * barDurMs
+    // Fade previous days so the latest range stands out
+    // (input colors used directly — Pine has no color getters for drawings)
+    for b in morBoxes
+        box.set_bgcolor(b, color.new(morBoxCol, 94))
+        box.set_border_color(b, color.new(morLineCol, 85))
+    for l in morTops
+        line.set_color(l, color.new(morLineCol, 85))
+    for l in morBots
+        line.set_color(l, color.new(morLineCol, 85))
+    // Trim oldest day beyond the limit
+    if array.size(morBoxes) >= histDays
+        box.delete(array.shift(morBoxes))
+        line.delete(array.shift(morTops))
+        line.delete(array.shift(morBots))
+    // Add the new day at full opacity
+    array.push(morBoxes, box.new(x1t, morHigh, x2t, morLow,
+         xloc=xloc.bar_time, border_color=morLineCol, bgcolor=morBoxCol))
+    array.push(morTops, line.new(x1t, morHigh, x2t, morHigh,
+         xloc=xloc.bar_time, color=morLineCol, style=line.style_solid, width=1))
+    array.push(morBots, line.new(x1t, morLow, x2t, morLow,
+         xloc=xloc.bar_time, color=morLineCol, style=line.style_solid, width=1))
+
+// Only the latest day's box extends; older ones stay frozen near their day
+if showMOR and array.size(morBoxes) > 0
+    int li = array.size(morBoxes) - 1
+    int rxt = time + morExtend * barDurMs
+    box.set_right(array.get(morBoxes, li), rxt)
+    line.set_x2(array.get(morTops, li), rxt)
+    line.set_x2(array.get(morBots, li), rxt)
+
+// ─────────────────── ASIAN RANGE (20:00–00:00 ET) ───────────────────
+inAsia = not na(time(timeframe.period, "2000-2400", "America/New_York"))
+
+var float asiaHigh = na
+var float asiaLow  = na
+var int   asiaStart = na
+var box[]  asiaBoxes = array.new_box()
+var line[] asiaTops  = array.new_line()
+var line[] asiaBots  = array.new_line()
+
+if inAsia
+    asiaHigh := na(asiaHigh) ? high : math.max(asiaHigh, high)
+    asiaLow  := na(asiaLow) ? low : math.min(asiaLow, low)
+    if na(asiaStart)
+        asiaStart := time
+
+asiaEnded = not inAsia and inAsia[1]
+
+if asiaEnded and not na(asiaHigh)
+    if showAsia and inHistRange
+        int ax1 = na(asiaStart) ? time[1] : asiaStart
+        int ax2 = time + morExtend * barDurMs
+        if array.size(asiaBoxes) >= 3
+            box.delete(array.shift(asiaBoxes))
+            line.delete(array.shift(asiaTops))
+            line.delete(array.shift(asiaBots))
+        array.push(asiaBoxes, box.new(ax1, asiaHigh, ax2, asiaLow,
+             xloc=xloc.bar_time, border_color=color.new(color.purple, 40), bgcolor=color.new(color.purple, 95)))
+        array.push(asiaTops, line.new(ax1, asiaHigh, ax2, asiaHigh,
+             xloc=xloc.bar_time, color=color.new(color.purple, 20), style=line.style_solid, width=1))
+        array.push(asiaBots, line.new(ax1, asiaLow, ax2, asiaLow,
+             xloc=xloc.bar_time, color=color.new(color.purple, 20), style=line.style_solid, width=1))
+    asiaHigh := na
+    asiaLow  := na
+    asiaStart := na
+
+// Sirf sabse nayi Asian range aage badhti hai
+if showAsia and array.size(asiaBoxes) > 0
+    int ali = array.size(asiaBoxes) - 1
+    int arx = time + morExtend * barDurMs
+    box.set_right(array.get(asiaBoxes, ali), arx)
+    line.set_x2(array.get(asiaTops, ali), arx)
+    line.set_x2(array.get(asiaBots, ali), arx)
+
+morBreakUp = showMOR and not na(morHigh) and ta.crossover(close, morHigh)
+morBreakDn = showMOR and not na(morLow) and ta.crossunder(close, morLow)
+
+// ─────────────────── JUDAS SWING ───────────────────
+// Midnight range ke bahar jhootha breakout, phir price wapas andar close = Judas Swing
+var bool judasUpDone = false
+var bool judasDnDone = false
+var bool aboveMOR = false
+var bool belowMOR = false
+
+if isNewDayET
+    judasUpDone := false
+    judasDnDone := false
+    aboveMOR := false
+    belowMOR := false
+
+if showJudas and showMOR and not na(morHigh) and not na(morLow)
+    if close > morHigh
+        aboveMOR := true
+    if close < morLow
+        belowMOR := true
+    if aboveMOR and not judasUpDone and close < morHigh
+        label.new(bar_index, high, "Judas",
+             style=label.style_label_down, color=color.new(color.red, 0),
+             textcolor=color.white, size=size.tiny)
+        judasUpDone := true
+        aboveMOR := false
+    if belowMOR and not judasDnDone and close > morLow
+        label.new(bar_index, low, "Judas",
+             style=label.style_label_up, color=color.new(color.teal, 0),
+             textcolor=color.white, size=size.tiny)
+        judasDnDone := true
+        belowMOR := false
+
+// ─────────────────── FIB STDDEV LEVELS (from 00:00–00:30 range) ───────────────────
+grpFIB     = "Fib StdDev Levels"
+showFIB    = input.bool(true, "Show Fib Levels", group=grpFIB)
+fibLevels  = input.string("0,1,2,2.5,3.5,4,5,5.25,5.5,-1,-1.5,-2.5,-3,-4,-4.25,-4.5", "Levels (comma separated)", group=grpFIB)
+fibUpCol   = input.color(color.new(color.teal, 0), "Upside Color", group=grpFIB)
+fibDnCol   = input.color(color.new(color.red, 0), "Downside Color", group=grpFIB)
+fibDays    = input.int(3, "Show Last N Midnights", minval=1, maxval=10, group=grpFIB)
+
+inHistFib = time >= timenow - fibDays * 86400000
+
+var line[]  fibLines  = array.new_line()
+var label[] fibLabels = array.new_label()
+var color[] fibCols   = array.new_color()  // base color per level (for fading)
+var int[]   fibDayCounts = array.new_int()  // lines added per day (for trimming)
+var int     fibCurN = 0                     // lines of the latest day (for extend)
+
+// Build levels when the 00:00–00:30 range completes.
+// Older days are faded + frozen; only the latest day stays prominent.
+// NOTE: Pine's `for` runs its body at least once even on an empty range,
+// so every counted loop below is wrapped in an explicit `if` guard.
+if morEnded and showFIB and not na(morHigh) and inHistFib
+    // Fade previous days' levels
+    int fadeN = math.min(array.size(fibLines), math.min(array.size(fibCols), array.size(fibLabels)))
+    if fadeN > 0
+        for i = 0 to fadeN - 1
+            color bc = array.get(fibCols, i)
+            line.set_color(array.get(fibLines, i), color.new(bc, 88))
+            label.set_textcolor(array.get(fibLabels, i), color.new(bc, 75))
+    // Trim oldest day-group beyond the limit
+    if array.size(fibDayCounts) >= fibDays
+        int n = array.shift(fibDayCounts)
+        int rmN = math.min(n, math.min(array.size(fibLines), math.min(array.size(fibCols), array.size(fibLabels))))
+        if rmN > 0
+            for i = 1 to rmN
+                line.delete(array.shift(fibLines))
+                label.delete(array.shift(fibLabels))
+                color _drop = array.shift(fibCols)
+    int before = array.size(fibLines)
+    float rng = morHigh - morLow
+    int x1t = na(morStartTime) ? time[1] : morStartTime
+    int x2t = time + morExtend * barDurMs
+    string[] parts = str.split(fibLevels, ",")
+    if array.size(parts) > 0
+        for i = 0 to array.size(parts) - 1
+            float lvl = str.tonumber(array.get(parts, i))
+            if not na(lvl)
+                float p = morLow + lvl * rng
+                color c = lvl >= 0 ? fibUpCol : fibDnCol
+                array.push(fibLines, line.new(x1t, p, x2t, p,
+                     xloc=xloc.bar_time, color=c, style=line.style_dashed, width=1))
+                array.push(fibCols, c)
+                array.push(fibLabels, label.new(x2t, p, str.tostring(lvl),
+                     xloc=xloc.bar_time, style=label.style_label_left, color=color.new(color.black, 100),
+                     textcolor=c, size=size.tiny))
+    int added = array.size(fibLines) - before
+    array.push(fibDayCounts, added)
+    fibCurN := added
+
+// Only the latest day's levels extend; older ones stay frozen near their day
+if showFIB and array.size(fibLines) > 0 and fibCurN > 0
+    int total = array.size(fibLines)
+    int rxt = time + morExtend * barDurMs
+    int curN = math.min(fibCurN, math.min(total, array.size(fibLabels)))
+    if curN > 0
+        for i = total - curN to total - 1
+            line.set_x2(array.get(fibLines, i), rxt)
+            label.set_x(array.get(fibLabels, i), rxt)
+
+// ─────────────────── PREMIUM / DISCOUNT ───────────────────
+drHigh = ta.highest(high, drLen)
+drLow  = ta.lowest(low, drLen)
+eq     = math.avg(drHigh, drLow)
+
+plot(showPD ? drHigh : na, "Range High", color.new(color.red, 60), 1, plot.style_linebr)
+plot(showPD ? eq     : na, "Equilibrium", color.new(color.gray, 20), 1, plot.style_linebr)
+plot(showPD ? drLow  : na, "Range Low", color.new(color.teal, 60), 1, plot.style_linebr)
+
+// ─────────────────── OPTIMAL TRADE ENTRY (OTE) ───────────────────
+// Structure break wale leg par 62%–79% retracement zone (sirf latest break ka)
+var box  oteBox = na
+var line oteL62 = na
+var line oteL79 = na
+
+if showOTE and (bullBreak or bearBreak) and not na(lastSwingHigh) and not na(lastSwingLow) and lastSwingHigh > lastSwingLow
+    float rngOTE = lastSwingHigh - lastSwingLow
+    float oteTop = bullBreak ? lastSwingHigh - 0.62 * rngOTE : lastSwingLow + 0.79 * rngOTE
+    float oteBot = bullBreak ? lastSwingHigh - 0.79 * rngOTE : lastSwingLow + 0.62 * rngOTE
+    if not na(oteBox)
+        box.delete(oteBox)
+    if not na(oteL62)
+        line.delete(oteL62)
+    if not na(oteL79)
+        line.delete(oteL79)
+    int x1tOTE = time
+    int x2tOTE = time + morExtend * barDurMs
+    oteBox := box.new(x1tOTE, oteTop, x2tOTE, oteBot, xloc=xloc.bar_time,
+         border_color=color.new(color.blue, 0), bgcolor=color.new(color.blue, 88))
+    oteL62 := line.new(x1tOTE, oteTop, x2tOTE, oteTop, xloc=xloc.bar_time,
+         color=color.new(color.blue, 20), style=line.style_dashed, width=1)
+    oteL79 := line.new(x1tOTE, oteBot, x2tOTE, oteBot, xloc=xloc.bar_time,
+         color=color.new(color.blue, 20), style=line.style_dashed, width=1)
+
+if showOTE and not na(oteBox)
+    int x2nOTE = time + morExtend * barDurMs
+    box.set_right(oteBox, x2nOTE)
+    line.set_x2(oteL62, x2nOTE)
+    line.set_x2(oteL79, x2nOTE)
+
+// ─────────────────── PDH / PDL + CRT (Candle Range Theory) ───────────────────
+// Pichle NY din ke high/low = liquidity levels; unka sweep + wapas andar close = CRT
+var float dayHigh = na
+var float dayLow  = na
+var float pdh = na
+var float pdl = na
+var line pdhLine = na
+var line pdlLine = na
+var bool crtUpDone = false
+var bool crtDnDone = false
+
+if isNewDayET
+    pdh := dayHigh
+    pdl := dayLow
+    dayHigh := high
+    dayLow  := low
+    crtUpDone := false
+    crtDnDone := false
+    if showPDHL and not na(pdh) and not na(pdl)
+        if not na(pdhLine)
+            line.delete(pdhLine)
+        if not na(pdlLine)
+            line.delete(pdlLine)
+        pdhLine := line.new(time, pdh, time + barDurMs, pdh, xloc=xloc.bar_time,
+             color=color.new(color.red, 30), style=line.style_dashed, width=1)
+        pdlLine := line.new(time, pdl, time + barDurMs, pdl, xloc=xloc.bar_time,
+             color=color.new(color.teal, 30), style=line.style_dashed, width=1)
+else
+    dayHigh := na(dayHigh) ? high : math.max(dayHigh, high)
+    dayLow  := na(dayLow) ? low : math.min(dayLow, low)
+
+if showPDHL and not na(pdhLine) and not na(pdlLine)
+    int xrPD = time + morExtend * barDurMs
+    line.set_x2(pdhLine, xrPD)
+    line.set_x2(pdlLine, xrPD)
+
+if showCRT and not na(pdh) and high > pdh and close < pdh and not crtUpDone
+    label.new(bar_index, high, "CRT",
+         style=label.style_label_down, color=color.new(color.maroon, 0),
+         textcolor=color.white, size=size.tiny)
+    crtUpDone := true
+
+if showCRT and not na(pdl) and low < pdl and close > pdl and not crtDnDone
+    label.new(bar_index, low, "CRT",
+         style=label.style_label_up, color=color.new(color.maroon, 0),
+         textcolor=color.white, size=size.tiny)
+    crtDnDone := true
+
+// ─────────────────── PREVIOUS WEEK HIGH / LOW ───────────────────
+isNewWeekET = ta.change(weekofyear(time, "America/New_York")) != 0
+
+var float wkHigh = na
+var float wkLow  = na
+var float pwh = na
+var float pwl = na
+var line pwhLine = na
+var line pwlLine = na
+
+if isNewWeekET
+    pwh := wkHigh
+    pwl := wkLow
+    wkHigh := high
+    wkLow  := low
+    if showPWL and not na(pwh) and not na(pwl)
+        if not na(pwhLine)
+            line.delete(pwhLine)
+        if not na(pwlLine)
+            line.delete(pwlLine)
+        pwhLine := line.new(time, pwh, time + barDurMs, pwh, xloc=xloc.bar_time,
+             color=color.new(color.red, 10), style=line.style_solid, width=2)
+        pwlLine := line.new(time, pwl, time + barDurMs, pwl, xloc=xloc.bar_time,
+             color=color.new(color.teal, 10), style=line.style_solid, width=2)
+else
+    wkHigh := na(wkHigh) ? high : math.max(wkHigh, high)
+    wkLow  := na(wkLow) ? low : math.min(wkLow, low)
+
+if showPWL and not na(pwhLine) and not na(pwlLine)
+    int xrW = time + morExtend * barDurMs
+    line.set_x2(pwhLine, xrW)
+    line.set_x2(pwlLine, xrW)
+
+// ─────────────────── VOLATILITY (News Spike) ───────────────────
+// ATR apni aam had se bahut upar = news/spike wali candle
+atrNow   = ta.atr(14)
+atrAvg   = ta.sma(atrNow, 50)
+volSpike = showVol and not na(atrAvg) and atrAvg > 0 and atrNow > atrAvg * spikeMult
+
+// HTF (H4) trend — signals wale hisse mein bhi chahiye (v10 filter),
+// isiliye yahan upar rakha hai; dashboard bhi yahi istemal karta hai
+h4Fast  = request.security(syminfo.tickerid, "240", ta.ema(close, 20))
+h4Slow  = request.security(syminfo.tickerid, "240", ta.ema(close, 50))
+h4Close = request.security(syminfo.tickerid, "240", close)
+h4Txt   = na(h4Fast) or na(h4Slow) ? "—" : h4Close > h4Fast and h4Fast > h4Slow ? "BULLISH" : h4Close < h4Fast and h4Fast < h4Slow ? "BEARISH" : "MIXED"
+h4Col   = h4Txt == "BULLISH" ? color.teal : h4Txt == "BEARISH" ? color.red : color.gray
+
+// ─────────────────── A+ TRADE SIGNALS (Best Setup) ───────────────────
+// Signal tabhi banta hai jab saari confluence ek saath mile:
+// structure break (recent) + price OB ke andar + OB/FVG overlap
+// + premium/discount sahi side + killzone + midnight-open bias
+// (2026-10-26 fix: entry candle CLOSE par milti hai, aur OB/FVG overlap
+//  sirf usi OB par check hota hai jisme close hua hai — neeche dekho.)
+grpSIG       = "A+ Trade Signals"
+showSig      = input.bool(true, "Show A+ Trade Signals", group=grpSIG)
+sigWindow    = input.int(30, "Signal Window (bars after break)", minval=1, group=grpSIG)
+sigKZOnly    = input.bool(false, "Only in Killzones", group=grpSIG)
+sigUsePD     = input.bool(true, "Premium / Discount Filter", group=grpSIG)
+sigUseMO     = input.bool(false, "Midnight Open Bias Filter", group=grpSIG)
+sigNeedSweep = input.bool(true, "Require Liquidity Sweep (strictest)", group=grpSIG)
+sigUseHTF    = input.bool(true, "HTF (H4) Trend Filter (H4 ke khilaf ★ band)", group=grpSIG)
+sigGap       = input.int(10, "Min Bars Between Same Signals", minval=1, group=grpSIG)
+sigUseGrade  = input.bool(true, "A+ Grade Gate (kam grade wala ★ band)", group=grpSIG)
+sigMinGrade  = input.int(3, "A+ Minimum Grade (x/5)", minval=1, maxval=5, group=grpSIG)
+
+var int lastBullBreakBar = na
+var int lastBearBreakBar = na
+var int lastSweepUpBar   = na
+var int lastSweepDnBar   = na
+var int lastBuyBar       = na
+var int lastSellBar      = na
+var int lastBreakDir     = 0
+
+if bullBreak
+    lastBullBreakBar := bar_index
+    lastBreakDir := 1
+if bearBreak
+    lastBearBreakBar := bar_index
+    lastBreakDir := -1
+
+// Liquidity sweep: swing ko raid karke candle wapas andar close
+sweepUp = not na(lastSwingLow)  and low  < lastSwingLow  and close > lastSwingLow
+sweepDn = not na(lastSwingHigh) and high > lastSwingHigh and close < lastSwingHigh
+if sweepUp
+    lastSweepUpBar := bar_index
+if sweepDn
+    lastSweepDnBar := bar_index
+
+if showSweepLbl and sweepUp
+    label.new(bar_index, low, "SWEEP",
+         style=label.style_label_up, color=color.new(color.aqua, 10),
+         textcolor=color.black, size=size.tiny)
+if showSweepLbl and sweepDn
+    label.new(bar_index, high, "SWEEP",
+         style=label.style_label_down, color=color.new(color.aqua, 10),
+         textcolor=color.black, size=size.tiny)
+
+// FIX (2026-10-26) — 2 badlav:
+// (1) Entry ab wick touch par nahi: candle ka CLOSE zone ke andar hona chahiye.
+// (2) Confluence sirf USI OB par check hoti hai jisme close hua hai —
+//     poore chart par kahin bhi mila purana OB+FVG overlap ab signal pass nahi karega.
+// FIX-2 (2026-10-26 shaam): pehli sakhti zyada ho gayi (signals lagbhag band ho gaye) —
+// (3) Confluence mein saans: FVG OB se overlap kare YA usse chipka ho (OB ki apni
+//     height ke andar, displacement wali side par) to bhi chalega — par sirf usi OB ke liye.
+// (4) FVG ab wick se nahi, candle CLOSE se bharne par hi mit-ta hai (upar FVG section
+//     mein) — warna price ke OB tak pahunchne se pehle hi confluence wala FVG gayab
+//     ho jata tha aur signal banta hi nahi tha.
+// Candle close is zone ke andar hai?
+closeInZone(box b) =>
+    close <= box.get_top(b) and close >= box.get_bottom(b)
+
+// Close aise OB ke andar hai jiske paas usi direction ka FVG ho? (per-zone confluence)
+// Asal chart par FVG aksar OB ke andar nahi, uske theek upar (bull) / neeche (bear)
+// chipka hota hai — isiliye OB ki band ko uski apni height tak displacement wali
+// side par badha kar dekhte hain. Doosre, door wale OB ka FVG ab bhi nahi chalega.
+closeInOBWithFVG(array<box> obs, array<box> fvgs, bool isBull) =>
+    bool hit = false
+    if array.size(obs) > 0
+        for ob in obs
+            if closeInZone(ob) and array.size(fvgs) > 0
+                float obT = box.get_top(ob)
+                float obB = box.get_bottom(ob)
+                float obH = obT - obB
+                float expT = isBull ? obT + obH : obT
+                float expB = isBull ? obB : obB - obH
+                for fv in fvgs
+                    if box.get_bottom(fv) <= expT and box.get_top(fv) >= expB
+                        hit := true
+                        break
+            if hit
+                break
+    hit
+
+inBullOB  = closeInOBWithFVG(bullOBs, bullFVGS, true)
+inBearOB  = closeInOBWithFVG(bearOBs, bearFVGS, false)
+bullConf  = inBullOB
+bearConf  = inBearOB
+freshBull = inBullOB and not inBullOB[1]
+freshBear = inBearOB and not inBearOB[1]
+
+recentBull = not na(lastBullBreakBar) and bar_index - lastBullBreakBar <= sigWindow
+recentBear = not na(lastBearBreakBar) and bar_index - lastBearBreakBar <= sigWindow
+
+kzOK       = not sigKZOnly or kzA or kzL or kzN
+pdOKLong   = not sigUsePD or close < eq
+pdOKShort  = not sigUsePD or close > eq
+moOKLong   = not sigUseMO or na(midnightOpen) or close > midnightOpen
+moOKShort  = not sigUseMO or na(midnightOpen) or close < midnightOpen
+htfOKLong  = not sigUseHTF or h4Txt != "BEARISH"
+htfOKShort = not sigUseHTF or h4Txt != "BULLISH"
+sweepOKLong  = not sigNeedSweep or (not na(lastSweepUpBar) and bar_index - lastSweepUpBar <= sigWindow)
+sweepOKShort = not sigNeedSweep or (not na(lastSweepDnBar) and bar_index - lastSweepDnBar <= sigWindow)
+gapOKLong    = na(lastBuyBar)  or bar_index - lastBuyBar  >= sigGap
+gapOKShort   = na(lastSellBar) or bar_index - lastSellBar >= sigGap
+
+// ─── v8 SUDHAAR (2026-10-27 audit ke baad) ───
+// (1) Chop filter: pichli chopLen candles ki kul range ATR ke muqable bahut
+//     chhoti ho to market sideways hai — wahan signal hi mat do (haar wale
+//     adhiktar signals aisi hi tang range mein aaye the).
+// (2) Taaza break ki disha: sabse haal ka structure break jis disha mein
+//     hua, signal bhi usi disha mein — purane break ke sahare trend ke
+//     khilaf signal band.
+// (3) Der wala rok (extension guard): price signal wali disha mein pehle
+//     hi ATR ka extMult guna chal chuka ho to signal der se aaya hai —
+//     girte/chadhte hue ke peeche bhaagna band.
+chopRange = ta.highest(high, chopLen) - ta.lowest(low, chopLen)
+isChop    = useChopFilter and not na(atrNow) and chopRange < atrNow * chopMult
+extUpMove = close - ta.lowest(close, sigWindow)
+extDnMove = ta.highest(close, sigWindow) - close
+notLateLong  = not useExtFilter or na(atrNow) or extUpMove <= atrNow * extMult
+notLateShort = not useExtFilter or na(atrNow) or extDnMove <= atrNow * extMult
+dirOKLong  = not useLastBreak or lastBreakDir == 1
+dirOKShort = not useLastBreak or lastBreakDir == -1
+
+// ─── v12 SUDHAAR: GRADE GATE ───
+// Grade ab signal se PEHLE hisaab hota hai (pehle label par baad mein
+// banta tha). ★ ka matlab hai "sabse pakka setup" — grade sigMinGrade se
+// kam ho to setup ★ NAHI banega. Gate Core ke andar hai, isiliye aisa
+// setup Simple mein bhi nahi girega (v11 wala cascade sabak: kata hua
+// kharab setup neeche girkar wahan bhi haarta tha).
+// Note: sweep lazmi (sigNeedSweep) hone par sweep wala point lagbhag
+// hamesha milta hai, isiliye asal minimum 2 rehta hai — gate 3 ka matlab
+// hai kam se kam ek aur pakki shart (killzone / SMT / OTE) bhi ho.
+gradeLong  = 1 + ((not na(lastSweepUpBar) and bar_index - lastSweepUpBar <= sigWindow) ? 1 : 0) +
+     ((kzA or kzL or kzN) ? 1 : 0) +
+     ((not na(lastBullSMTBar) and bar_index - lastBullSMTBar <= 50) ? 1 : 0) +
+     ((not na(oteBox) and close <= box.get_top(oteBox) and close >= box.get_bottom(oteBox)) ? 1 : 0)
+gradeShort = 1 + ((not na(lastSweepDnBar) and bar_index - lastSweepDnBar <= sigWindow) ? 1 : 0) +
+     ((kzA or kzL or kzN) ? 1 : 0) +
+     ((not na(lastBearSMTBar) and bar_index - lastBearSMTBar <= 50) ? 1 : 0) +
+     ((not na(oteBox) and close <= box.get_top(oteBox) and close >= box.get_bottom(oteBox)) ? 1 : 0)
+gradeOKLong  = not sigUseGrade or gradeLong >= sigMinGrade
+gradeOKShort = not sigUseGrade or gradeShort >= sigMinGrade
+
+// v11 fix: A+ ka core setup (HTF shart ke bina) alag rakha hai — jo setup
+// sirf HTF ki wajah se ★ na bane, wo Simple mein bhi nahi ghusega
+// (warna kata hua kharab setup upar se neeche Simple mein gir jata tha).
+bestLongCore = showSig and freshBull and bullConf and recentBull and
+     kzOK and pdOKLong and moOKLong and sweepOKLong and gapOKLong and
+     (not volBlock or not volSpike) and not isChop and notLateLong and dirOKLong and gradeOKLong
+bestShortCore = showSig and freshBear and bearConf and recentBear and
+     kzOK and pdOKShort and moOKShort and sweepOKShort and gapOKShort and
+     (not volBlock or not volSpike) and not isChop and notLateShort and dirOKShort and gradeOKShort
+bestLong  = bestLongCore and htfOKLong
+bestShort = bestShortCore and htfOKShort
+
+if bestLong
+    string tL = "★ BUY\nA+ Setup" + (showGrade ? " " + str.tostring(gradeLong) + "/5" : "") + (volSpike ? " ⚠" : "")
+    label.new(bar_index, low, tL,
+         style=label.style_label_up, color=color.new(color.teal, 0),
+         textcolor=color.white, size=size.normal)
+    lastBuyBar := bar_index
+
+if bestShort
+    string tS = "★ SELL\nA+ Setup" + (showGrade ? " " + str.tostring(gradeShort) + "/5" : "") + (volSpike ? " ⚠" : "")
+    label.new(bar_index, high, tS,
+         style=label.style_label_down, color=color.new(color.red, 0),
+         textcolor=color.white, size=size.normal)
+    lastSellBar := bar_index
+
+// ─────────────────── SIMPLE SIGNALS ───────────────────
+// FIX (2026-10-26): Ab Simple ke liye bhi recent structure break zaroori hai
+// (BOS/CHoCH, Signal Window ke andar) — trend ke khilaf label nahi aayega.
+// Confluence aur close-based entry upar wale shared logic se aati hai.
+// Baaki filters (killzone, premium/discount, midnight bias) ab bhi nahi lagte.
+grpSS        = "Simple Signals"
+showSimple   = input.bool(true, "Show Simple Signals", group=grpSS)
+
+var int lastSimpleBuyBar  = na
+var int lastSimpleSellBar = na
+
+simpleGapOKLong  = na(lastSimpleBuyBar)  or bar_index - lastSimpleBuyBar  >= sigGap
+simpleGapOKShort = na(lastSimpleSellBar) or bar_index - lastSimpleSellBar >= sigGap
+
+simpleLong  = showSimple and freshBull and bullConf and recentBull and not bestLongCore  and simpleGapOKLong and (not volBlock or not volSpike) and not isChop and notLateLong and dirOKLong
+simpleShort = showSimple and freshBear and bearConf and recentBear and not bestShortCore and simpleGapOKShort and (not volBlock or not volSpike) and not isChop and notLateShort and dirOKShort
+
+if simpleLong
+    label.new(bar_index, low, "BUY" + (volSpike ? " ⚠" : ""),
+         style=label.style_label_up, color=color.new(color.teal, 30),
+         textcolor=color.white, size=size.small)
+    lastSimpleBuyBar := bar_index
+
+if simpleShort
+    label.new(bar_index, high, "SELL" + (volSpike ? " ⚠" : ""),
+         style=label.style_label_down, color=color.new(color.red, 30),
+         textcolor=color.white, size=size.small)
+    lastSimpleSellBar := bar_index
+
+// ─────────────────── SL/TP LINES + BACKTEST HISAAB ───────────────────
+// Entry = signal candle ka close; SL = us OB ke paar jisme close hua tha;
+// TP = entry se rrMult guna risk. Hisaab: ek samay par ek trade per mode;
+// SL aur TP ek hi candle mein takraye to SL pehle gin-na (conservative).
+slForLong() =>
+    float r = na
+    if array.size(bullOBs) > 0
+        for ob in bullOBs
+            if closeInZone(ob)
+                r := na(r) ? box.get_bottom(ob) : math.min(r, box.get_bottom(ob))
+    r
+
+slForShort() =>
+    float r = na
+    if array.size(bearOBs) > 0
+        for ob in bearOBs
+            if closeInZone(ob)
+                r := na(r) ? box.get_top(ob) : math.max(r, box.get_top(ob))
+    r
+
+var line[] rrLines = array.new_line()
+var label[] rrLabels = array.new_label()
+
+drawRR(bool isLong, float entry, float sl) =>
+    if showRR and not na(sl) and sl != entry
+        float risk = math.abs(entry - sl)
+        float tp = isLong ? entry + rrMult * risk : entry - rrMult * risk
+        int xa = time
+        int xb = time + 40 * barDurMs
+        array.push(rrLines, line.new(xa, entry, xb, entry, xloc=xloc.bar_time,
+             color=color.new(color.white, 30), style=line.style_dashed, width=1))
+        array.push(rrLines, line.new(xa, sl, xb, sl, xloc=xloc.bar_time,
+             color=color.new(color.red, 0), style=line.style_solid, width=1))
+        array.push(rrLines, line.new(xa, tp, xb, tp, xloc=xloc.bar_time,
+             color=color.new(color.teal, 0), style=line.style_solid, width=1))
+        array.push(rrLabels, label.new(xb, tp, "1:" + str.tostring(rrMult, "#.#"),
+             xloc=xloc.bar_time, style=label.style_label_left, color=color.new(color.black, 100),
+             textcolor=color.teal, size=size.tiny))
+        if array.size(rrLines) > 30
+            line.delete(array.shift(rrLines))
+        if array.size(rrLabels) > 10
+            label.delete(array.shift(rrLabels))
+
+if bestLong
+    drawRR(true, close, slForLong())
+if bestShort
+    drawRR(false, close, slForShort())
+if simpleLong
+    drawRR(true, close, slForLong())
+if simpleShort
+    drawRR(false, close, slForShort())
+
+var bool  aIn = false
+var int   aDir = 0
+var float aSL = na
+var float aTP = na
+var int   aBar = na
+var int   aW = 0
+var int   aL = 0
+var float aR = 0.0
+
+var bool  sIn = false
+var int   sDir = 0
+var float sSL = na
+var float sTP = na
+var int   sBar = na
+var int   sW = 0
+var int   sL = 0
+var float sR = 0.0
+
+// Khule trades ka faisla — entry wali candle par nahi, uske baad se
+if aIn and bar_index > aBar
+    if aDir == 1
+        if low <= aSL
+            aL += 1
+            aR -= 1
+            aIn := false
+        else if high >= aTP
+            aW += 1
+            aR += rrMult
+            aIn := false
+    else
+        if high >= aSL
+            aL += 1
+            aR -= 1
+            aIn := false
+        else if low <= aTP
+            aW += 1
+            aR += rrMult
+            aIn := false
+
+if sIn and bar_index > sBar
+    if sDir == 1
+        if low <= sSL
+            sL += 1
+            sR -= 1
+            sIn := false
+        else if high >= sTP
+            sW += 1
+            sR += rrMult
+            sIn := false
+    else
+        if high >= sSL
+            sL += 1
+            sR -= 1
+            sIn := false
+        else if low <= sTP
+            sW += 1
+            sR += rrMult
+            sIn := false
+
+// Naye signals par hisaab wala trade kholo
+if showStats and not aIn and (bestLong or bestShort)
+    float slxA = bestLong ? slForLong() : slForShort()
+    if not na(slxA) and slxA != close
+        aIn := true
+        aDir := bestLong ? 1 : -1
+        aSL := slxA
+        aTP := bestLong ? close + rrMult * (close - slxA) : close - rrMult * (slxA - close)
+        aBar := bar_index
+
+if showStats and not sIn and (simpleLong or simpleShort)
+    float slxS = simpleLong ? slForLong() : slForShort()
+    if not na(slxS) and slxS != close
+        sIn := true
+        sDir := simpleLong ? 1 : -1
+        sSL := slxS
+        sTP := simpleLong ? close + rrMult * (close - slxS) : close - rrMult * (slxS - close)
+        sBar := bar_index
+
+// ─────────────────── DASHBOARD ───────────────────
+var table dash = table.new(position.top_right, 2, 6, border_width=1)
+var table stats = table.new(position.bottom_left, 2, 3, border_width=1)
+
+trendTxt = trend == 1 ? "BULLISH" : trend == -1 ? "BEARISH" : "—"
+trendCol = trend == 1 ? color.teal : trend == -1 ? color.red : color.gray
+kzTxt    = kzN ? "NEW YORK" : kzL ? "LONDON" : kzA ? "ASIAN" : "—"
+cvdSlope = cvd - cvd[10]
+cvdTxt   = cvdSlope > 0 ? "UPAR" : cvdSlope < 0 ? "NEECHE" : "—"
+cvdCol   = cvdSlope > 0 ? color.teal : cvdSlope < 0 ? color.red : color.gray
+
+// HTF bias: Daily = close vs midnight open (ICT daily bias); H4 upar signals wale hisse mein hai
+dBiasTxt = na(midnightOpen) ? "—" : close > midnightOpen ? "BULLISH" : "BEARISH"
+dBiasCol = dBiasTxt == "BULLISH" ? color.teal : dBiasTxt == "BEARISH" ? color.red : color.gray
+wrA = (aW + aL) > 0 ? str.tostring(math.round(100.0 * aW / (aW + aL))) + "%" : "—"
+wrS = (sW + sL) > 0 ? str.tostring(math.round(100.0 * sW / (sW + sL))) + "%" : "—"
+
+if barstate.islast
+    table.cell(dash, 0, 0, "Trend", text_color=color.white, bgcolor=color.new(color.black, 20))
+    table.cell(dash, 1, 0, trendTxt, text_color=color.white, bgcolor=color.new(trendCol, 20))
+    table.cell(dash, 0, 1, "Killzone", text_color=color.white, bgcolor=color.new(color.black, 20))
+    table.cell(dash, 1, 1, kzTxt, text_color=color.white, bgcolor=color.new(color.black, 20))
+    table.cell(dash, 0, 2, "Structure", text_color=color.white, bgcolor=color.new(color.black, 20))
+    table.cell(dash, 1, 2, bullBreak ? "Bull BOS/CHoCH" : bearBreak ? "Bear BOS/CHoCH" : "—",
+         text_color=color.white, bgcolor=color.new(color.black, 20))
+    table.cell(dash, 0, 3, "Daily Bias", text_color=color.white, bgcolor=color.new(color.black, 20))
+    table.cell(dash, 1, 3, showHTF ? dBiasTxt : "—", text_color=color.white, bgcolor=color.new(dBiasCol, 20))
+    table.cell(dash, 0, 4, "H4 Trend", text_color=color.white, bgcolor=color.new(color.black, 20))
+    table.cell(dash, 1, 4, showHTF ? h4Txt : "—", text_color=color.white, bgcolor=color.new(h4Col, 20))
+    table.cell(dash, 0, 5, "CVD (Approx)", text_color=color.white, bgcolor=color.new(color.black, 20))
+    table.cell(dash, 1, 5, showCVD ? cvdTxt : "—", text_color=color.white, bgcolor=color.new(cvdCol, 20))
+
+if barstate.islast and showStats
+    table.cell(stats, 0, 0, "Backtest", text_color=color.white, bgcolor=color.new(color.black, 20))
+    table.cell(stats, 1, 0, "W-L · R", text_color=color.white, bgcolor=color.new(color.black, 20))
+    table.cell(stats, 0, 1, "A+", text_color=color.white, bgcolor=color.new(color.black, 20))
+    table.cell(stats, 1, 1, str.tostring(aW) + "W-" + str.tostring(aL) + "L · " + (aR >= 0 ? "+" : "") + str.tostring(aR, "#.#") + "R · " + wrA,
+         text_color=color.white, bgcolor=color.new(aR >= 0 ? color.teal : color.red, 20))
+    table.cell(stats, 0, 2, "Simple", text_color=color.white, bgcolor=color.new(color.black, 20))
+    table.cell(stats, 1, 2, str.tostring(sW) + "W-" + str.tostring(sL) + "L · " + (sR >= 0 ? "+" : "") + str.tostring(sR, "#.#") + "R · " + wrS,
+         text_color=color.white, bgcolor=color.new(sR >= 0 ? color.teal : color.red, 20))
+
+// ─────────────────── ALERTS ───────────────────
+alertcondition(bullBreak, "Bullish BOS / CHoCH", "Bullish structure break on {{ticker}} ({{interval}})")
+alertcondition(bearBreak, "Bearish BOS / CHoCH", "Bearish structure break on {{ticker}} ({{interval}})")
+alertcondition(bullFVG, "Bullish FVG", "Bullish Fair Value Gap on {{ticker}} ({{interval}})")
+alertcondition(bearFVG, "Bearish FVG", "Bearish Fair Value Gap on {{ticker}} ({{interval}})")
+alertcondition(moCrossUp, "Cross Above Midnight Open", "Price crossed ABOVE midnight open on {{ticker}} ({{interval}})")
+alertcondition(moCrossDn, "Cross Below Midnight Open", "Price crossed BELOW midnight open on {{ticker}} ({{interval}})")
+alertcondition(morBreakUp, "Break Above 00:00–00:30 Range", "Price broke ABOVE the midnight opening range on {{ticker}} ({{interval}})")
+alertcondition(morBreakDn, "Break Below 00:00–00:30 Range", "Price broke BELOW the midnight opening range on {{ticker}} ({{interval}})")
+alertcondition(bestLong, "★ A+ BUY Setup", "A+ BUY setup (OB+FVG confluence) on {{ticker}} ({{interval}})")
+alertcondition(bestShort, "★ A+ SELL Setup", "A+ SELL setup (OB+FVG confluence) on {{ticker}} ({{interval}})")
+alertcondition(simpleLong, "Simple BUY", "Simple BUY (OB+FVG confluence) on {{ticker}} ({{interval}})")
+alertcondition(simpleShort, "Simple SELL", "Simple SELL (OB+FVG confluence) on {{ticker}} ({{interval}})")
